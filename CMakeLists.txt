@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 project(Vela VERSION 0.1.0 LANGUAGES C CXX RC)
 
 if(NOT MSVC)
-    message(FATAL_ERROR "Vela is built with MSVC (Visual Studio 2022) for x64 Windows.")
+    message(FATAL_ERROR "Vela is built with MSVC (Visual Studio 2022 or newer) for x64 Windows.")
 endif()
 
 # Static CRT: Vela.dll needs no Visual C++ runtime on the target machine.

@@ -34,7 +34,7 @@ Edit `C:\Program Files\Vela\config.ini`, then restart Explorer. You can switch f
 Windows 11 24H2 or newer (build 26100+), x64. Windows 10 may work but isn't tested yet.
 
 ## Building
-Visual Studio 2022 with the C++ workload, then:
+Visual Studio 2022 or newer with the C++ workload, then:
 ```
 cmake -S . -B build -A x64
 cmake --build build --config Release
