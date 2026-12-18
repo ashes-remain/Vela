@@ -63,6 +63,7 @@ Enabled=1        ; 0 = load but do nothing
 DarkDialogs=1
 DarkMenus=1
 Log=1            ; writes %LOCALAPPDATA%\Vela\vela.log
+ExperimentalDirectUI=1  ; try the dark palette on DirectUI areas
 
 [Colors]
 Background=202020
@@ -85,7 +86,7 @@ Border=3D3D3D
 
 ### Known limits of v0.1
 - Only dialogs shown by Explorer itself. Tools that run in their own process (Device Manager and Disk Management in `mmc.exe`, Control Panel applets in `rundll32.exe`, System Properties) come with the per-program loader in v0.2.
-- DirectUI surfaces stay as Windows draws them: the Control Panel home pages, the file copy/move progress window, the *Previous Versions* tab.
+- DirectUI surfaces stay as Windows draws them: the Control Panel home pages and the file copy/move progress window. The *Previous Versions* list gets an experimental dark palette (`ExperimentalDirectUI=1`).
 - Tabs don't show a hover highlight yet.
 
 ---

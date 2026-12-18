@@ -15,7 +15,7 @@
 #include <vssym32.h>
 #include <dwmapi.h>
 
-#define VELA_VERSION_W L"0.1.2-beta"
+#define VELA_VERSION_W L"0.1.3-beta"
 
 namespace vela {
 
@@ -35,6 +35,7 @@ struct Config {
     bool darkDialogs;
     bool darkMenus;
     bool log;
+    bool experimentalDirectUI;
     Colors colors;
 };
 

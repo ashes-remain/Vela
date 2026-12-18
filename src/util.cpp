@@ -15,6 +15,7 @@ Config g_config = {
     true,  // darkDialogs
     true,  // darkMenus
     true,  // log
+    true,  // experimentalDirectUI
     {
         RGB(0x20, 0x20, 0x20),  // background
         RGB(0x2B, 0x2B, 0x2B),  // surface
@@ -90,6 +91,7 @@ void LoadConfig() {
         c.darkDialogs = ReadBool(ini, L"Vela", L"DarkDialogs", c.darkDialogs);
         c.darkMenus = ReadBool(ini, L"Vela", L"DarkMenus", c.darkMenus);
         c.log = ReadBool(ini, L"Vela", L"Log", c.log);
+        c.experimentalDirectUI = ReadBool(ini, L"Vela", L"ExperimentalDirectUI", c.experimentalDirectUI);
         c.colors.background = ReadColor(ini, L"Background", c.colors.background);
         c.colors.surface = ReadColor(ini, L"Surface", c.colors.surface);
         c.colors.control = ReadColor(ini, L"Control", c.colors.control);

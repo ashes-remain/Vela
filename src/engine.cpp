@@ -400,11 +400,14 @@ void SubclassControl(HWND hwnd, ControlKind kind) {
 // Vela must not touch (DirectUI and hosting windows).
 bool IsLeftAloneClass(const wchar_t* cls) {
     static const wchar_t* const kLeaveAlone[] = {
-        WC_STATICW, L"SysLink", L"DirectUIHWND", L"CtrlNotifySink", L"NativeHWNDHost",
+        WC_STATICW, L"SysLink", L"CtrlNotifySink", L"NativeHWNDHost",
         PROGRESS_CLASSW, ANIMATE_CLASSW, L"ToolbarWindow32", L"ReBarWindow32", L"#32770",
     };
     for (const wchar_t* name : kLeaveAlone)
         if (ClassIs(cls, name)) return true;
+    // DirectUI surfaces (e.g. the Previous Versions list) build their colors
+    // from the system palette; the dark palette scope is an experiment there.
+    if (ClassIs(cls, L"DirectUIHWND")) return !GetConfig().experimentalDirectUI;
     return false;
 }
 
@@ -550,8 +553,15 @@ LRESULT CALLBACK DialogSubclassProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, U
         }
         case WM_INITDIALOG: {
             // Some dialogs set their own control themes while initializing;
-            // re-apply Vela's afterwards.
-            LRESULT r = DefSubclassProc(hwnd, msg, wp, lp);
+            // re-apply Vela's afterwards. Property pages build DirectUI content
+            // here, so they get the dark palette while they do (experimental).
+            LRESULT r;
+            if (layer == LayerSurface && GetConfig().experimentalDirectUI) {
+                SysColorScope scope;
+                r = DefSubclassProc(hwnd, msg, wp, lp);
+            } else {
+                r = DefSubclassProc(hwnd, msg, wp, lp);
+            }
             AfterInitSafe(hwnd);
             return r;
         }
