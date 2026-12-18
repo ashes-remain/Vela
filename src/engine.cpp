@@ -55,6 +55,11 @@ using DrawThemeTextEx_t = HRESULT(WINAPI*)(HTHEME, HDC, int, int, LPCWSTR, int, 
 DrawThemeText_t oDrawThemeText = nullptr;
 DrawThemeTextEx_t oDrawThemeTextEx = nullptr;
 
+using GetSysColor_t = DWORD(WINAPI*)(int);
+using GetSysColorBrush_t = HBRUSH(WINAPI*)(int);
+GetSysColor_t oGetSysColor = nullptr;
+GetSysColorBrush_t oGetSysColorBrush = nullptr;
+
 // ---------------------------------------------------------------------------
 // State.
 // ---------------------------------------------------------------------------
@@ -66,6 +71,8 @@ HBRUSH g_brBackground = nullptr;
 HBRUSH g_brSurface = nullptr;
 HBRUSH g_brControl = nullptr;
 HBRUSH g_brBorder = nullptr;
+HBRUSH g_brText = nullptr;
+HBRUSH g_brDisabledText = nullptr;
 HPEN g_penBorder = nullptr;
 
 // Set while a Vela-themed button is processing a message, so the
@@ -73,13 +80,19 @@ HPEN g_penBorder = nullptr;
 thread_local int t_buttonDepth = 0;
 thread_local HWND t_buttonHwnd = nullptr;
 
+// Set while a custom control inside a marked dialog is processing a message.
+// Inside this scope GetSysColor / GetSysColorBrush answer with dark colors,
+// which fixes controls that paint straight from the system palette (for
+// example the permission list on the Security tab).
+thread_local int t_sysColorDepth = 0;
+
 constexpr wchar_t kPropDark[] = L"Vela.Dark";        // on marked dialogs
 constexpr wchar_t kPropControl[] = L"Vela.Control";  // on themed controls
 constexpr UINT_PTR kDialogSubclassId = 0x56454C41;   // 'VELA'
 constexpr UINT_PTR kControlSubclassId = 0x56454C42;
 
 enum Layer : DWORD_PTR { LayerBackground = 0, LayerSurface = 1 };
-enum ControlKind : DWORD_PTR { KindButton = 1, KindTab = 2, KindListView = 3 };
+enum ControlKind : DWORD_PTR { KindButton = 1, KindTab = 2, KindListView = 3, KindGeneric = 4 };
 
 // ---------------------------------------------------------------------------
 // Fault isolation: an exception raised by Vela's own code switches Vela off
@@ -139,28 +152,32 @@ bool ClassIs(const wchar_t* cls, const wchar_t* name) { return _wcsicmp(cls, nam
 
 int Luma(COLORREF c) { return (GetRValue(c) * 299 + GetGValue(c) * 587 + GetBValue(c) * 114) / 1000; }
 
+// The real system palette, even inside a dark system-color scope.
+COLORREF RealSysColor(int index) { return oGetSysColor ? oGetSysColor(index) : GetSysColor(index); }
+HBRUSH RealSysBrush(int index) { return oGetSysColorBrush ? oGetSysColorBrush(index) : GetSysColorBrush(index); }
+
 // True when a WM_CTLCOLOR* answer is Windows' default (system color or the
 // theme's dialog texture) rather than a brush the dialog chose on purpose.
 bool IsDefaultBrush(HBRUSH brush) {
     if (!brush) return true;
     if (reinterpret_cast<UINT_PTR>(brush) <= 64) return true;  // (HBRUSH)(COLOR_x + 1)
     if (brush == g_brBackground || brush == g_brSurface || brush == g_brControl) return true;
-    if (brush == GetSysColorBrush(COLOR_BTNFACE) || brush == GetSysColorBrush(COLOR_WINDOW) ||
-        brush == GetSysColorBrush(COLOR_3DFACE))
+    if (brush == RealSysBrush(COLOR_BTNFACE) || brush == RealSysBrush(COLOR_WINDOW) ||
+        brush == RealSysBrush(COLOR_3DFACE))
         return true;
     LOGBRUSH lb = {};
     if (GetObjectW(brush, sizeof(lb), &lb) == sizeof(lb)) {
         if (lb.lbStyle == BS_PATTERN || lb.lbStyle == BS_DIBPATTERN || lb.lbStyle == BS_DIBPATTERNPT)
             return true;  // tab-page texture from the theme
         if (lb.lbStyle == BS_SOLID &&
-            (lb.lbColor == GetSysColor(COLOR_BTNFACE) || lb.lbColor == GetSysColor(COLOR_WINDOW)))
+            (lb.lbColor == RealSysColor(COLOR_BTNFACE) || lb.lbColor == RealSysColor(COLOR_WINDOW)))
             return true;
     }
     return false;
 }
 
 bool IsDefaultTextColor(COLORREF c) {
-    return c == GetSysColor(COLOR_WINDOWTEXT) || c == GetSysColor(COLOR_BTNTEXT) || c == RGB(0, 0, 0);
+    return c == RealSysColor(COLOR_WINDOWTEXT) || c == RealSysColor(COLOR_BTNTEXT) || c == RGB(0, 0, 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -261,6 +278,11 @@ struct ButtonScope {
     }
 };
 
+struct SysColorScope {
+    SysColorScope() { ++t_sysColorDepth; }
+    ~SysColorScope() { --t_sysColorDepth; }
+};
+
 bool TabMessageSafe(HWND hwnd, UINT msg, WPARAM wp, LRESULT* result) {
     __try {
         switch (msg) {
@@ -330,6 +352,10 @@ LRESULT CALLBACK ControlSubclassProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, 
             if (msg == WM_NOTIFY && ListViewNotifySafe(hwnd, lp, &r)) return r;
             return DefSubclassProc(hwnd, msg, wp, lp);
         }
+        case KindGeneric: {
+            SysColorScope scope;
+            return DefSubclassProc(hwnd, msg, wp, lp);
+        }
     }
     return DefSubclassProc(hwnd, msg, wp, lp);
 }
@@ -338,6 +364,18 @@ void SubclassControl(HWND hwnd, ControlKind kind) {
     if (GetPropW(hwnd, kPropControl)) return;
     if (SetWindowSubclass(hwnd, ControlSubclassProc, kControlSubclassId, kind))
         SetPropW(hwnd, kPropControl, reinterpret_cast<HANDLE>(static_cast<UINT_PTR>(kind)));
+}
+
+// Controls that already look right (they ask the dialog for colors) or that
+// Vela must not touch (DirectUI and hosting windows).
+bool IsLeftAloneClass(const wchar_t* cls) {
+    static const wchar_t* const kLeaveAlone[] = {
+        WC_STATICW, L"SysLink", L"DirectUIHWND", L"CtrlNotifySink", L"NativeHWNDHost",
+        PROGRESS_CLASSW, ANIMATE_CLASSW, L"ToolbarWindow32", L"ReBarWindow32", L"#32770",
+    };
+    for (const wchar_t* name : kLeaveAlone)
+        if (ClassIs(cls, name)) return true;
+    return false;
 }
 
 // Applies (or re-applies) dark theming to one control inside a marked dialog.
@@ -391,6 +429,12 @@ void ApplyControl(HWND hwnd, const wchar_t* cls) {
     } else if (ClassIs(cls, WC_SCROLLBARW) || ClassIs(cls, UPDOWN_CLASSW) || ClassIs(cls, TRACKBAR_CLASSW)) {
         AllowDark(hwnd);
         SetWindowTheme(hwnd, L"Explorer", nullptr);
+    } else if (!IsLeftAloneClass(cls)) {
+        // A custom control Vela has no specific recipe for: let it paint with
+        // a dark system palette.
+        AllowDark(hwnd);
+        SubclassControl(hwnd, KindGeneric);
+        InvalidateRect(hwnd, nullptr, TRUE);
     }
 }
 
@@ -599,6 +643,47 @@ HRESULT WINAPI Hook_DrawThemeTextEx(HTHEME theme, HDC dc, int part, int state, L
 }
 
 // ---------------------------------------------------------------------------
+// Dark system palette, only inside a SysColorScope.
+// ---------------------------------------------------------------------------
+bool DarkSysColor(int index, COLORREF* color, HBRUSH* brush) {
+    const Colors& c = C();
+    switch (index) {
+        case COLOR_WINDOW:
+            *color = c.control; *brush = g_brControl; return true;
+        case COLOR_WINDOWTEXT:
+        case COLOR_BTNTEXT:
+            *color = c.text; *brush = g_brText; return true;
+        case COLOR_BTNFACE:
+            *color = c.surface; *brush = g_brSurface; return true;
+        case COLOR_GRAYTEXT:
+            *color = c.disabledText; *brush = g_brDisabledText; return true;
+        case COLOR_3DHILIGHT:
+        case COLOR_3DLIGHT:
+        case COLOR_WINDOWFRAME:
+            *color = c.border; *brush = g_brBorder; return true;
+    }
+    return false;
+}
+
+DWORD WINAPI Hook_GetSysColor(int index) {
+    if (t_sysColorDepth > 0 && Active()) {
+        COLORREF color;
+        HBRUSH brush;
+        if (DarkSysColor(index, &color, &brush)) return color;
+    }
+    return oGetSysColor(index);
+}
+
+HBRUSH WINAPI Hook_GetSysColorBrush(int index) {
+    if (t_sysColorDepth > 0 && Active()) {
+        COLORREF color;
+        HBRUSH brush;
+        if (DarkSysColor(index, &color, &brush) && brush) return brush;
+    }
+    return oGetSysColorBrush(index);
+}
+
+// ---------------------------------------------------------------------------
 // Start-up.
 // ---------------------------------------------------------------------------
 bool CreateHook(void* target, void* detour, void** original, const wchar_t* name) {
@@ -656,6 +741,8 @@ void StartEngine() {
     g_brControl = CreateSolidBrush(c.control);
     g_brBorder = CreateSolidBrush(c.border);
     g_penBorder = CreatePen(PS_SOLID, 1, c.border);
+    g_brText = CreateSolidBrush(c.text);
+    g_brDisabledText = CreateSolidBrush(c.disabledText);
 
     if (MH_Initialize() != MH_OK) {
         Log(L"MinHook failed to initialize - is another copy of Vela loaded?");
@@ -687,6 +774,22 @@ void StartEngine() {
         }
     }
 
+    // Dark system palette for custom controls (hook both or neither).
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    if (user32) {
+        void* gsc = reinterpret_cast<void*>(GetProcAddress(user32, "GetSysColor"));
+        void* gscb = reinterpret_cast<void*>(GetProcAddress(user32, "GetSysColorBrush"));
+        if (gsc && gscb &&
+            CreateHook(gsc, reinterpret_cast<void*>(&Hook_GetSysColor), reinterpret_cast<void**>(&oGetSysColor),
+                       L"GetSysColor")) {
+            if (!CreateHook(gscb, reinterpret_cast<void*>(&Hook_GetSysColorBrush),
+                            reinterpret_cast<void**>(&oGetSysColorBrush), L"GetSysColorBrush")) {
+                MH_RemoveHook(gsc);
+                oGetSysColor = nullptr;
+            }
+        }
+    }
+
     MH_STATUS enable = MH_EnableHook(MH_ALL_HOOKS);
     if (enable != MH_OK) {
         Log(L"MH_EnableHook failed (%d); Vela stays off", static_cast<int>(enable));
@@ -702,8 +805,8 @@ void StartEngine() {
 
     g_started.store(true, std::memory_order_release);
     GuardArmStableTimer();
-    Log(L"Vela active (dark mode now: %s, caption hooks: %s)", DarkWanted() ? L"on" : L"off",
-        oDrawThemeText ? L"yes" : L"no");
+    Log(L"Vela active (dark mode now: %s, caption hooks: %s, palette hooks: %s)", DarkWanted() ? L"on" : L"off",
+        oDrawThemeText ? L"yes" : L"no", oGetSysColorBrush ? L"yes" : L"no");
 }
 
 void StartEngineSafe() {

@@ -15,7 +15,7 @@
 #include <vssym32.h>
 #include <dwmapi.h>
 
-#define VELA_VERSION_W L"0.1.0-beta"
+#define VELA_VERSION_W L"0.1.1-beta"
 
 namespace vela {
 

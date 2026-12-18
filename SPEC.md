@@ -38,7 +38,8 @@ Classic Win32 dialogs shown by Explorer, while Windows is in dark mode:
   - dialog backgrounds and control colors (`WM_CTLCOLOR*`),
   - the tab strip of property sheets (fully drawn by Vela),
   - checkbox / radio / group box captions (hooked `DrawThemeText` / `DrawThemeTextEx`, active only while a Vela-themed button is painting),
-  - list view headers (custom draw).
+  - list view headers (custom draw),
+  - custom controls that paint straight from the system palette (for example the Security tab's permission list): while they paint, `GetSysColor` / `GetSysColorBrush` answer with Vela's dark colors.
 - **Respecting apps:** if a dialog paints a control with its own custom brush or text color, Vela keeps it.
 - **Follows Windows:** only applies while *Settings → Personalization → Colors → Choose your mode* is Dark (and High Contrast is off). Switching modes applies to dialogs opened afterwards.
 
