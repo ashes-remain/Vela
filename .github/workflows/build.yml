@@ -1,0 +1,48 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S . -B build -A x64
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $out = "dist/Vela"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item build/Release/Vela.dll $out
+          Copy-Item packaging/config.ini, packaging/install.cmd, packaging/uninstall.cmd $out
+          Copy-Item README.md, LICENSE $out
+          Compress-Archive -Path "$out/*" -DestinationPath dist/Vela-x64.zip -Force
+          Get-ChildItem $out
+
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vela-x64
+          path: dist/Vela/*
+
+      - name: Publish pre-release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Vela-x64.zip
+          prerelease: true
+          generate_release_notes: true
