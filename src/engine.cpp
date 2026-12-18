@@ -278,6 +278,35 @@ struct ButtonScope {
     }
 };
 
+bool DarkSysColor(int index, COLORREF* color, HBRUSH* brush);
+
+// Controls whose window class says "erase with a system color" are erased by
+// Windows straight from the system palette, which no hook sees. Do it here.
+bool GenericEraseSafe(HWND hwnd, HDC dc) {
+    __try {
+        HBRUSH classBrush = reinterpret_cast<HBRUSH>(GetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND));
+        if (!classBrush || !dc) return false;
+        int index = -1;
+        const UINT_PTR raw = reinterpret_cast<UINT_PTR>(classBrush);
+        if (raw >= 1 && raw <= 31)
+            index = static_cast<int>(raw - 1);  // (HBRUSH)(COLOR_x + 1)
+        else if (classBrush == RealSysBrush(COLOR_WINDOW))
+            index = COLOR_WINDOW;
+        else if (classBrush == RealSysBrush(COLOR_BTNFACE))
+            index = COLOR_BTNFACE;
+        COLORREF color;
+        HBRUSH brush = nullptr;
+        if (index < 0 || !DarkSysColor(index, &color, &brush) || !brush) return false;
+        RECT rc;
+        GetClientRect(hwnd, &rc);
+        FillRect(dc, &rc, brush);
+        return true;
+    } __except (FaultFilter(GetExceptionInformation())) {
+        OnFault(L"custom control background");
+    }
+    return false;
+}
+
 struct SysColorScope {
     SysColorScope() { ++t_sysColorDepth; }
     ~SysColorScope() { --t_sysColorDepth; }
@@ -353,6 +382,7 @@ LRESULT CALLBACK ControlSubclassProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, 
             return DefSubclassProc(hwnd, msg, wp, lp);
         }
         case KindGeneric: {
+            if (msg == WM_ERASEBKGND && GenericEraseSafe(hwnd, reinterpret_cast<HDC>(wp))) return 1;
             SysColorScope scope;
             return DefSubclassProc(hwnd, msg, wp, lp);
         }
@@ -433,8 +463,9 @@ void ApplyControl(HWND hwnd, const wchar_t* cls) {
         // A custom control Vela has no specific recipe for: let it paint with
         // a dark system palette.
         AllowDark(hwnd);
+        if (style & (WS_VSCROLL | WS_HSCROLL)) SetWindowTheme(hwnd, L"Explorer", nullptr);  // dark scroll bars
         SubclassControl(hwnd, KindGeneric);
-        InvalidateRect(hwnd, nullptr, TRUE);
+        RedrawWindow(hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
     }
 }
 
